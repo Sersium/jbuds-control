@@ -1,0 +1,76 @@
+window.jbuds {
+    background-color: #181922;
+    color: #f1eff9;
+}
+.topbar {
+    background-color: #1d1e28;
+    border-bottom: 1px solid #323442;
+    color: #e7e4f3;
+}
+.app-title { font-weight: 600; }
+.device-title {
+    color: #f7f4ff;
+    font-size: 28px;
+    font-weight: 750;
+}
+.muted { color: #c0bed2; font-size: 12px; }
+.battery {
+    background-color: #2b2a40;
+    color: #eee8ff;
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-weight: 600;
+}
+.playback {
+    background-color: #27253b;
+    border: 1px solid #4a4264;
+    border-radius: 14px;
+    padding: 13px 14px;
+}
+.section-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #f2effa;
+}
+button.choice {
+    background-image: none;
+    background-color: #262734;
+    border: 1px solid #424456;
+    border-radius: 8px;
+    box-shadow: none;
+    color: #eceaf6;
+    min-height: 33px;
+    padding: 2px 5px;
+    font-weight: 600;
+}
+.playback button.choice { min-height: 42px; }
+button.choice:hover { background-color: #36364b; }
+button.choice:active { background-color: #46405e; }
+button.choice.selected {
+    background-color: #49405f;
+    border-color: #a296d1;
+    color: #fbf8ff;
+}
+.playback button.choice.selected {
+    background-color: #d8ccff;
+    border-color: #d8ccff;
+    color: #262038;
+}
+button.choice:focus-visible { outline: 2px solid #e4d9ff; outline-offset: 2px; }
+button.choice:disabled { color: #89879b; border-color: #343543; }
+.error-text {
+    background-color: #392931;
+    border-radius: 8px;
+    color: #ffccd4;
+    padding: 9px 12px;
+}
+
+.eq-graph {
+    background-color: #211f2e;
+    border: 1px solid #443d58;
+    border-radius: 9px;
+}
+.eq-graph:focus-visible {
+    outline: 2px solid #e4d9ff;
+    outline-offset: 1px;
+}

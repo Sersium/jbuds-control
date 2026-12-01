@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=JBuds Control
+Comment=Control JLab JBuds Lux ANC headphones
+Exec=jbuds-control
+Icon=io.github.sersium.JBudsControl
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupWMClass=io.github.sersium.JBudsControl
