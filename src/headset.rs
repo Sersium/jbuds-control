@@ -125,9 +125,11 @@ impl Headset {
         .await
         .context("The headset did not open its control channel")??;
 
+        // The headset can retain a request sequence across RFCOMM connections.
+        let sequence = (getrandom::u32().map_err(|error| anyhow!("{error}"))? % 255 + 1) as u8;
         let mut headset = Self {
             stream,
-            sequence: 1,
+            sequence,
             device,
             _profile: profile,
             _session: session,
