@@ -194,6 +194,7 @@ pub fn start() -> (
             let mut headset = None;
             let mut action = Action::Refresh;
             loop {
+                let default_to_movie = headset.is_none() && !matches!(&action, Action::Playback(_));
                 let update = match headset.take() {
                     Some(connected) => Ok(connected),
                     None => Headset::connect().await,
@@ -213,7 +214,20 @@ pub fn start() -> (
                             }
                         };
                         action_error = result.err().map(|error| format!("{error:#}"));
-                        let result = snapshot(&mut connected).await;
+                        let mut result = snapshot(&mut connected).await;
+                        if default_to_movie
+                            && let Ok(state) = &mut result
+                            && state.playback != Playback::Movie
+                        {
+                            match connected.set_playback(Playback::Movie).await {
+                                Ok(()) => state.playback = Playback::Movie,
+                                Err(error) => {
+                                    action_error.get_or_insert_with(|| {
+                                        format!("Could not enable Movie Mode: {error:#}")
+                                    });
+                                }
+                            }
+                        }
                         if result.is_ok() {
                             headset = Some(connected);
                         }
