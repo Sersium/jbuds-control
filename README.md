@@ -6,7 +6,7 @@ A native Rust/GTK app for the JLab JBuds Lux ANC on Linux. Switch Music and Movi
 
 ## Build and install
 
-Requires Rust, GTK 4.10 or newer, BlueZ, D-Bus development headers, and pkg-config. Install `pactl` for codec switching. Tray mode uses a StatusNotifier-compatible desktop such as KDE Plasma.
+Requires Rust, GTK 4.10 or newer, BlueZ, D-Bus development headers, and pkg-config. Install `pactl` for codec switching and `pw-cli` on PipeWire for the AAC reconnect fix. Tray mode uses a StatusNotifier-compatible desktop such as KDE Plasma.
 
 ```sh
 cargo build --locked --release

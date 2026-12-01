@@ -30,6 +30,7 @@ impl Codec {
 #[derive(Debug, Clone)]
 pub struct AudioProfiles {
     card: String,
+    pipewire_id: Option<String>,
     pub active: String,
     pub available: Vec<(Codec, String)>,
 }
@@ -90,6 +91,9 @@ fn audio_profiles(address: &str) -> Result<AudioProfiles> {
         .collect();
     Ok(AudioProfiles {
         card,
+        pipewire_id: properties["properties"]["object.id"]
+            .as_str()
+            .map(str::to_owned),
         active,
         available,
     })
@@ -103,17 +107,43 @@ async fn set_codec(address: &str, codec: Codec) -> Result<()> {
         .find(|(item, _)| *item == codec)
         .context("This codec is unavailable on the current Bluetooth connection")?;
     pactl(&["set-card-profile", &audio.card, profile])?;
+    wait_for_profile(address, profile).await
+}
+
+async fn wait_for_profile(address: &str, profile: &str) -> Result<()> {
     for _ in 0..10 {
-        if audio_profiles(address)
-            .ok()
-            .and_then(|profiles| profiles.active_codec())
-            == Some(codec)
-        {
+        if audio_profiles(address).is_ok_and(|audio| audio.active == profile) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    anyhow::bail!("Linux did not keep the selected codec");
+    anyhow::bail!("Linux did not activate the {profile} profile");
+}
+
+async fn reopen_aac(address: &str, audio: &AudioProfiles, device_id: &str) -> Result<()> {
+    // Keep Off temporary so a disconnect during the reset cannot save it as the default.
+    let output = Command::new("pw-cli")
+        .args([
+            "set-param",
+            device_id,
+            "Profile",
+            "{ index: 0, save: false }",
+        ])
+        .output()
+        .context("Install pw-cli to reopen the AAC stream")?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    let closed = wait_for_profile(address, "off").await;
+    let restore = || pactl(&["set-card-profile", &audio.card, &audio.active]);
+    if restore().is_err() {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        restore()?;
+    }
+    wait_for_profile(address, &audio.active).await?;
+    closed
 }
 
 #[derive(Debug, Clone)]
@@ -193,8 +223,13 @@ pub fn start() -> (
             tokio::spawn(crate::tray::run(tray_actions, out.clone(), snapshots));
             let mut headset = None;
             let mut action = Action::Refresh;
+            let mut reopen_audio = false;
             loop {
                 let default_to_movie = headset.is_none() && !matches!(&action, Action::Playback(_));
+                let audio_override = matches!(&action, Action::Playback(_) | Action::Codec(_));
+                if headset.is_none() || audio_override {
+                    reopen_audio = default_to_movie && !audio_override;
+                }
                 let update = match headset.take() {
                     Some(connected) => Ok(connected),
                     None => Headset::connect().await,
@@ -226,6 +261,24 @@ pub fn start() -> (
                                         format!("Could not enable Movie Mode: {error:#}")
                                     });
                                 }
+                            }
+                        }
+                        if reopen_audio
+                            && let Ok(state) = &mut result
+                            && state.playback == Playback::Movie
+                            && let Some(audio) = &state.audio
+                        {
+                            reopen_audio = false;
+                            if audio.active_codec() == Some(Codec::Aac)
+                                && let Some(device_id) = &audio.pipewire_id
+                            {
+                                let address = connected.device.address().to_string();
+                                if let Err(error) = reopen_aac(&address, audio, device_id).await {
+                                    action_error.get_or_insert_with(|| {
+                                        format!("Could not reopen AAC audio: {error:#}")
+                                    });
+                                }
+                                state.audio = audio_profiles(&address).ok();
                             }
                         }
                         if result.is_ok() {
