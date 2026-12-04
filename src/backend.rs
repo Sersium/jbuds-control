@@ -1,7 +1,8 @@
 use crate::headset::{Equalizer, Headset, Noise, Playback};
 use anyhow::{Context, Result, ensure};
+use gtk::{gio, glib};
 use serde_json::Value;
-use std::{process::Command, sync::mpsc, time::Duration};
+use std::{collections::HashMap, process::Command, sync::mpsc, time::Duration};
 use tokio::sync::{mpsc as async_channel, watch};
 
 pub const EQS: [(u8, &str); 4] = [
@@ -31,6 +32,7 @@ impl Codec {
 pub struct AudioProfiles {
     card: String,
     pipewire_id: Option<String>,
+    bluez_path: Option<String>,
     pub active: String,
     pub available: Vec<(Codec, String)>,
 }
@@ -94,6 +96,9 @@ fn audio_profiles(address: &str) -> Result<AudioProfiles> {
         pipewire_id: properties["properties"]["object.id"]
             .as_str()
             .map(str::to_owned),
+        bluez_path: properties["properties"]["api.bluez5.path"]
+            .as_str()
+            .map(str::to_owned),
         active,
         available,
     })
@@ -111,16 +116,60 @@ async fn set_codec(address: &str, codec: Codec) -> Result<()> {
 }
 
 async fn wait_for_profile(address: &str, profile: &str) -> Result<()> {
+    ensure!(
+        wait_for_audio(|| audio_profiles(address).is_ok_and(|audio| audio.active == profile)).await,
+        "Linux did not activate the {profile} profile"
+    );
+    Ok(())
+}
+
+async fn wait_for_audio(mut ready: impl FnMut() -> bool) -> bool {
     for _ in 0..10 {
-        if audio_profiles(address).is_ok_and(|audio| audio.active == profile) {
-            return Ok(());
+        if ready() {
+            return true;
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    anyhow::bail!("Linux did not activate the {profile} profile");
+    false
 }
 
-async fn reopen_aac(address: &str, audio: &AudioProfiles, device_id: &str) -> Result<()> {
+fn has_aac_transport(device: &str, states: &[&str]) -> Result<bool> {
+    type Interfaces = HashMap<String, HashMap<String, glib::Variant>>;
+    let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?;
+    let reply = bus.call_sync(
+        Some("org.bluez"),
+        "/",
+        "org.freedesktop.DBus.ObjectManager",
+        "GetManagedObjects",
+        None,
+        None,
+        gio::DBusCallFlags::NONE,
+        500,
+        gio::Cancellable::NONE,
+    )?;
+    let (objects,) = reply
+        .get::<(HashMap<glib::variant::ObjectPath, Interfaces>,)>()
+        .context("BlueZ did not return its media transports")?;
+    Ok(objects
+        .values()
+        .filter_map(|interfaces| interfaces.get("org.bluez.MediaTransport1"))
+        .any(|transport| {
+            // BlueZ reports A2DP AAC as codec 0x02.
+            transport.get("Codec").and_then(glib::Variant::get::<u8>) == Some(0x02)
+                && transport.get("Device").and_then(glib::Variant::str) == Some(device)
+                && transport
+                    .get("State")
+                    .and_then(glib::Variant::str)
+                    .is_some_and(|state| states.contains(&state))
+        }))
+}
+
+async fn reopen_aac(
+    address: &str,
+    audio: &AudioProfiles,
+    device_id: &str,
+    path: &str,
+) -> Result<()> {
     // Keep Off temporary so a disconnect during the reset cannot save it as the default.
     let output = Command::new("pw-cli")
         .args([
@@ -137,13 +186,21 @@ async fn reopen_aac(address: &str, audio: &AudioProfiles, device_id: &str) -> Re
         String::from_utf8_lossy(&output.stderr).trim()
     );
     let closed = wait_for_profile(address, "off").await;
+    let released = closed.is_ok()
+        && wait_for_audio(|| {
+            has_aac_transport(path, &["active", "pending"]).is_ok_and(|busy| !busy)
+        })
+        .await;
     let restore = || pactl(&["set-card-profile", &audio.card, &audio.active]);
     if restore().is_err() {
         tokio::time::sleep(Duration::from_millis(150)).await;
         restore()?;
     }
     wait_for_profile(address, &audio.active).await?;
-    closed
+    closed?;
+    ensure!(released, "BlueZ did not release the original AAC stream");
+    eprintln!("Reopened AAC after releasing the active Bluetooth stream");
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -267,19 +324,19 @@ pub fn start() -> (
                             && let Ok(state) = &mut result
                             && state.playback == Playback::Movie
                             && let Some(audio) = &state.audio
+                            && audio.active_codec() == Some(Codec::Aac)
+                            && let (Some(device_id), Some(path)) =
+                                (&audio.pipewire_id, &audio.bluez_path)
+                            && has_aac_transport(path, &["active"]).unwrap_or(false)
                         {
                             reopen_audio = false;
-                            if audio.active_codec() == Some(Codec::Aac)
-                                && let Some(device_id) = &audio.pipewire_id
-                            {
-                                let address = connected.device.address().to_string();
-                                if let Err(error) = reopen_aac(&address, audio, device_id).await {
-                                    action_error.get_or_insert_with(|| {
-                                        format!("Could not reopen AAC audio: {error:#}")
-                                    });
-                                }
-                                state.audio = audio_profiles(&address).ok();
+                            let address = connected.device.address().to_string();
+                            if let Err(error) = reopen_aac(&address, audio, device_id, path).await {
+                                let message = format!("Could not reopen AAC audio: {error:#}");
+                                eprintln!("{message}");
+                                action_error.get_or_insert(message);
                             }
+                            state.audio = audio_profiles(&address).ok();
                         }
                         if result.is_ok() {
                             headset = Some(connected);
