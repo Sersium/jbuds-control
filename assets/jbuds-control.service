@@ -1,0 +1,13 @@
+[Unit]
+Description=JBuds Control tray
+After=graphical-session.target plasma-plasmashell.service
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/jbuds-control --tray
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=xdg-desktop-autostart.target

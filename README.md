@@ -18,4 +18,13 @@ install -Dm644 assets/io.github.sersium.JBudsControl.png "$data/icons/hicolor/12
 
 Pair and connect the headphones in Linux Bluetooth settings, then open **JBuds Control** from the app menu. To start in the tray, run `~/.local/bin/jbuds-control --tray`. Close the window with **X** to keep it running in the tray. Right-click the tray icon to switch settings or quit.
 
+To keep the AAC reconnect fix available after login on KDE Plasma or another desktop that uses systemd for XDG autostart, quit any running copy and enable the tray service:
+
+```sh
+config="${XDG_CONFIG_HOME:-$HOME/.config}"
+install -Dm644 assets/jbuds-control.service "$config/systemd/user/jbuds-control.service"
+systemctl --user daemon-reload
+systemctl --user enable --now jbuds-control.service
+```
+
 Select **Signature**, **Balanced**, or **Bass Boost** to see its curve. Select **Custom**, drag a band, then click **Apply custom EQ** to save your curve to the headset. The graph also supports arrow keys and numeric entry.
